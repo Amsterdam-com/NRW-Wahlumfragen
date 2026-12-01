@@ -89,6 +89,17 @@ lang = df.melt(
 farb_skala = alt.Scale(domain=PARTEI_REIHENFOLGE, range=list(FARBEN.values()))
 partei_farbe = alt.Color("Partei:N", scale=farb_skala, sort=PARTEI_REIHENFOLGE)
 
+def hell(chart):
+    """Weißer Hintergrund und dunkle Schrift, unabhängig vom Streamlit-Theme."""
+    return (
+        chart.configure(background="white")
+        .configure_axis(labelColor="#222222", titleColor="#222222", gridColor="#e6e6e6",
+                        domainColor="#888888", tickColor="#888888")
+        .configure_legend(labelColor="#222222", titleColor="#222222")
+        .configure_view(stroke="#cccccc")
+    )
+
+
 tab_land, tab_wahlkreis = st.tabs(["Landestrend NRW", "Wahlkreis Wuppertal II"])
 
 # =====================================================================
@@ -98,8 +109,8 @@ with tab_land:
     st.subheader("Sonntagsfragen im Zeitverlauf")
     st.caption(
         f"Umfragen seit der Landtagswahl am {LAST_ELECTION.strftime('%d/%m/%Y')}. "
-        "Klicke auf eine Stelle im Diagramm, um alle Werte der nächstgelegenen Umfrage "
-        "unterhalb des Diagramms zu sehen. Doppelklick hebt die Auswahl auf."
+        "Klicke auf eine Stelle im Diagramm: Es öffnet sich ein Feld mit den Werten aller Parteien "
+        "der nächstgelegenen Umfrage. Doppelklick schließt es wieder."
     )
 
     # Klick-Auswahl: wählt die zeitlich nächstgelegene Umfrage (alle Parteien gleichzeitig)
@@ -107,11 +118,23 @@ with tab_land:
         name="auswahl", fields=["ID"], nearest=True, on="click", empty=False
     )
 
-    # Hilfsspalten für die Detailanzeige am rechten Rand (Pixel-Positionen der Zeilen)
-    ZEILE_START, ZEILE_ABSTAND = 62, 22
-    lang["Zeile"] = lang["Partei"].map(PARTEI_REIHENFOLGE.index) * ZEILE_ABSTAND + ZEILE_START
-    lang["Wert"] = lang["Prozent"].map(lambda v: f"{v:.1f} %")
-    lang["Label"] = lang["Partei"] + "  " + lang["Wert"]
+    # Layout des aufklappenden Feldes (in Pixeln)
+    BOX_B, BOX_Y, ZEILE_ABSTAND = 190, 12, 20
+    BOX_H = 58 + ZEILE_ABSTAND * len(partien)
+
+    # Position der Zeilen im Feld: pro Umfrage nur die vorhandenen Parteien, in fester Reihenfolge
+    rang = lang.groupby("ID")["Partei"].transform(
+        lambda sr: sr.map(PARTEI_REIHENFOLGE.index).rank(method="first") - 1
+    )
+    lang["Zeile"] = BOX_Y + 58 + rang * ZEILE_ABSTAND
+    lang["Label"] = lang["Partei"] + "   " + lang["Prozent"].map(lambda v: f"{v:.1f} %")
+
+    # eine Zeile pro Umfrage; Feld rechts der Linie, in der rechten Diagrammhälfte links davon
+    umfragen = lang.drop_duplicates("ID")[["ID", "Datum", "Institut"]].copy()
+    umfragen["Datum_Text"] = umfragen["Datum"].dt.strftime(DATUMSFORMAT_CHART)
+    mitte = lang["Datum"].min() + (lang["Datum"].max() - lang["Datum"].min()) / 2
+    umfragen["Seite"] = umfragen["Datum"].map(lambda d: "links" if d > mitte else "rechts")
+    lang["Seite"] = lang["ID"].map(umfragen.set_index("ID")["Seite"])
 
     tooltip = [
         alt.Tooltip("Datum:T", title="Datum", format=DATUMSFORMAT_CHART),
@@ -130,11 +153,6 @@ with tab_land:
     punkte = alt.Chart(lang).mark_circle(size=40).encode(
         x=x_zeit, y=y_prozent, color=farbe_oben, tooltip=tooltip
     )
-
-    # eine Zeile pro Umfrage (für Klick-Fläche, senkrechte Linie und Überschrift)
-    umfragen = lang.drop_duplicates("ID")[["ID", "Datum", "Institut"]].copy()
-    umfragen["Datum_Text"] = umfragen["Datum"].dt.strftime(DATUMSFORMAT_CHART)
-
     markiert = alt.Chart(lang).mark_circle(size=150, stroke="white", strokeWidth=1.5).encode(
         x=x_zeit, y=y_prozent, color=partei_farbe
     ).transform_filter(auswahl)
@@ -142,21 +160,45 @@ with tab_land:
         x="Datum:T"
     ).transform_filter(auswahl)
 
-    # Detailanzeige rechts neben dem Diagramm: alle Parteien der angeklickten Umfrage
-    rand_x = alt.value(alt.expr("width + 12"))
-    rand_x_text = alt.value(alt.expr("width + 26"))
-    kopf_datum = alt.Chart(umfragen).mark_text(
-        align="left", baseline="middle", fontSize=14, fontWeight="bold", clip=False
-    ).encode(text="Datum_Text:N", x=rand_x, y=alt.value(14)).transform_filter(auswahl)
-    kopf_institut = alt.Chart(umfragen).mark_text(
-        align="left", baseline="middle", fontSize=12, clip=False
-    ).encode(text="Institut:N", x=rand_x, y=alt.value(32)).transform_filter(auswahl)
-    detail_punkte = alt.Chart(lang).mark_circle(size=90, clip=False).encode(
-        x=rand_x, y=alt.Y("Zeile:Q", scale=None), color=partei_farbe
-    ).transform_filter(auswahl)
-    detail_text = alt.Chart(lang).mark_text(
-        align="left", baseline="middle", fontSize=13, clip=False
-    ).encode(text="Label:N", x=rand_x_text, y=alt.Y("Zeile:Q", scale=None)).transform_filter(auswahl)
+    def info_feld(seite):
+        """Aufklappendes Feld mit allen Parteien der angeklickten Umfrage."""
+        x0 = 12 if seite == "rechts" else -(12 + BOX_B)  # Abstand zur senkrechten Linie
+        nur_seite = f"datum.Seite == '{seite}'"
+
+        def filtern(ch):
+            return ch.transform_filter(auswahl).transform_filter(nur_seite)
+
+        rahmen = filtern(
+            alt.Chart(umfragen).mark_rect(
+                fill="white", stroke="#999999", strokeWidth=1, cornerRadius=4,
+                xOffset=x0, x2Offset=x0 + BOX_B,
+            ).encode(
+                x="Datum:T", x2="Datum:T",
+                y=alt.value(BOX_Y), y2=alt.value(BOX_Y + BOX_H),
+            )
+        )
+        datum = filtern(
+            alt.Chart(umfragen).mark_text(
+                align="left", baseline="middle", fontSize=14, fontWeight="bold",
+                color="#111111", dx=x0 + 12,
+            ).encode(text="Datum_Text:N", x="Datum:T", y=alt.value(BOX_Y + 16))
+        )
+        institut = filtern(
+            alt.Chart(umfragen).mark_text(
+                align="left", baseline="middle", fontSize=12, color="#555555", dx=x0 + 12,
+            ).encode(text="Institut:N", x="Datum:T", y=alt.value(BOX_Y + 34))
+        )
+        kreise = filtern(
+            alt.Chart(lang).mark_circle(size=90, xOffset=x0 + 18).encode(
+                x="Datum:T", y=alt.Y("Zeile:Q", scale=None), color=partei_farbe
+            )
+        )
+        werte = filtern(
+            alt.Chart(lang).mark_text(
+                align="left", baseline="middle", fontSize=13, color="#111111", dx=x0 + 32,
+            ).encode(text="Label:N", x="Datum:T", y=alt.Y("Zeile:Q", scale=None))
+        )
+        return [rahmen, datum, institut, kreise, werte]
 
     # unsichtbare Klickfläche (ganz oben, damit Klicks überall im Diagramm ankommen)
     klickflaeche = alt.Chart(umfragen).mark_point(opacity=0).encode(
@@ -166,13 +208,13 @@ with tab_land:
     chart = (
         alt.layer(
             linien, punkte, markiert, senkrechte,
-            kopf_datum, kopf_institut, detail_punkte, detail_text,
+            *info_feld("rechts"), *info_feld("links"),
             klickflaeche,
         )
-        .properties(height=400, padding={"left": 5, "top": 5, "right": 150, "bottom": 5})
+        .properties(height=400)
         .interactive()
     )
-    st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(hell(chart), use_container_width=True, theme=None)
 
     # Tabelle: neueste zuerst, Datum als TT/MM/JJJJ
     sonst_spalten = [c for c in df.columns if c not in ("ID", "Datum", "Institut", "Umfrage", *partien)]
@@ -237,10 +279,10 @@ with tab_wahlkreis:
             tooltip=["Partei", "Serie", alt.Tooltip("Prozent:Q", format=".1f")],
         )
         # genaue Werte direkt über den Balken
-        zahlen = basis.mark_text(baseline="bottom", dy=-3, fontSize=12).encode(
+        zahlen = basis.mark_text(baseline="bottom", dy=-3, fontSize=12, color="#111111").encode(
             text=alt.Text("Prozent:Q", format=".1f")
         )
-        st.altair_chart((balken + zahlen).properties(height=400), use_container_width=True)
+        st.altair_chart(hell((balken + zahlen).properties(height=400)), use_container_width=True, theme=None)
 
         tabelle_wk = pd.DataFrame(
             {
