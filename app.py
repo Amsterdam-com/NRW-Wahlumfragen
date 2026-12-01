@@ -255,13 +255,28 @@ with tab_wahlkreis:
         "Zweitstimme": {"CDU": 23.3, "SPD": 17.4, "Grüne": 20.8, "AfD": 17.8, "FDP": 3.2, "Linke": 11.7},
     }
 
+    # Direktkandidierende im Wahlkreis 33
+    # 2022: Kreiswahlvorschläge (Bekanntmachung des Kreiswahlleiters, Stadtbote Wuppertal Nr. 11/2022)
+    KANDIDATEN_2022 = {
+        "CDU": "Hans-Jörg Herhausen", "SPD": "Dilek Engin", "Grüne": "Marc Schulz",
+        "AfD": "Martin Liedtke-Bentlage", "FDP": "Alexandra Trachte", "Linke": "Kai Merkel",
+    }
+    # 2027: nominierte Kandidierende laut WahlForecast.de (Recherchestand 28.10.2026, vorläufig;
+    # die Kreiswahlvorschläge werden erst ab Februar 2027 eingereicht)
+    KANDIDATEN_2027 = {
+        "CDU": "Anja Vesper", "SPD": "Dilek Engin", "Grüne": "Theresa Schnepp",
+        "AfD": "Leon Bergen", "FDP": "Henrik Dahlmann", "Linke": "Natalia Windau",
+    }
+
     def wahlkreis_ansicht(stimmart: str):
         ergebnis = ERGEBNIS_2022[stimmart]
         prognose = PROGNOSE_2027[stimmart]
 
         wk = pd.DataFrame(
-            [{"Partei": p, "Serie": SERIE_2022, "Prozent": ergebnis[p]} for p in WK_PARTEIEN]
-            + [{"Partei": p, "Serie": SERIE_2027, "Prozent": prognose[p]} for p in WK_PARTEIEN]
+            [{"Partei": p, "Serie": SERIE_2022, "Prozent": ergebnis[p],
+              "Direktkandidat": KANDIDATEN_2022[p]} for p in WK_PARTEIEN]
+            + [{"Partei": p, "Serie": SERIE_2027, "Prozent": prognose[p],
+                "Direktkandidat": KANDIDATEN_2027[p]} for p in WK_PARTEIEN]
         )
 
         basis = alt.Chart(wk).encode(
@@ -274,9 +289,14 @@ with tab_wahlkreis:
             opacity=alt.Opacity(
                 "Serie:N",
                 title=None,
-                scale=alt.Scale(domain=[SERIE_2022, SERIE_2027], range=[1.0, 0.55]),
+                scale=alt.Scale(domain=[SERIE_2022, SERIE_2027], range=[0.45, 1.0]),
             ),
-            tooltip=["Partei", "Serie", alt.Tooltip("Prozent:Q", format=".1f")],
+            tooltip=[
+                alt.Tooltip("Partei:N"),
+                alt.Tooltip("Serie:N", title="Ergebnis/Prognose"),
+                alt.Tooltip("Prozent:Q", format=".1f"),
+                alt.Tooltip("Direktkandidat:N", title="Direktkandidat/in"),
+            ],
         )
         # genaue Werte direkt über den Balken
         zahlen = basis.mark_text(baseline="bottom", dy=-3, fontSize=12, color="#111111").encode(
@@ -300,7 +320,7 @@ with tab_wahlkreis:
         st.caption(
             "Ergebnis 2022: amtliches Endergebnis (Landeswahlleiter NRW / IT.NRW). "
             "Prognose: WahlForecast.de-Modell WFM-1.2, Monte-Carlo-Simulation, erwartete Erststimmenanteile "
-            "(Stand Landestrend 15.11.2026). Der helle Balken ist jeweils die Modellprognose."
+            "(Stand Landestrend 15.11.2026). Der blassere Balken ist jeweils das Ergebnis 2022."
         )
 
     with tab_zweit:
@@ -309,5 +329,5 @@ with tab_wahlkreis:
             "Ergebnis 2022: amtliches Endergebnis (Landeswahlleiter NRW / IT.NRW). "
             "Prognose: der von WahlForecast.de auf den Wahlkreis übertragene Landestrend "
             "(Stand 15.11.2026). Anders als bei der Erststimme ist das kein Simulationsergebnis, "
-            "sondern eine direkte Übertragung des Landestrends. Der helle Balken ist jeweils die Prognose."
+            "sondern eine direkte Übertragung des Landestrends. Der blassere Balken ist jeweils das Ergebnis 2022. Bei der Zweitstimme wird die Landesliste gewählt; die Namen im Hover-Feld sind die Direktkandidierenden des Wahlkreises."
         )
