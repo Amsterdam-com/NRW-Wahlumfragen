@@ -2,14 +2,26 @@ import json
 import urllib.request
 from datetime import date
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
 ELECTION_DATE = date(2027, 4, 25)
 WAHLKREIS = "Wahlkreis 33: Wuppertal II"
 
-st.set_page_config(page_title="NRW Wahlumfragen 2027", layout="wide")
+# Klassische Parteifarben
+FARBEN = {
+    "CDU": "#000000",
+    "SPD": "#E3000F",
+    "Grüne": "#46962B",
+    "AfD": "#009EE3",
+    "FDP": "#FFED00",
+    "Linke": "#BE3075",
+    "BSW": "#F57C00",
+    "Sonstige": "#999999",
+}
 
+st.set_page_config(page_title="NRW Wahlumfragen 2027", layout="wide")
 st.title("📊 Landtagswahl NRW · 25. April 2027")
 tage = (ELECTION_DATE - date.today()).days
 st.caption(f"Noch {tage} Tage bis zur Wahl · Quelle: dawum.de (Lizenz ODC-ODbL)")
@@ -27,7 +39,7 @@ def lade_daten():
 
 try:
     api = lade_daten()
-except Exception as e:
+except Exception:
     st.error("Umfragedaten konnten nicht geladen werden. Bitte später erneut versuchen.")
     st.stop()
 
@@ -50,12 +62,28 @@ if not reihen:
 df = pd.DataFrame(reihen).sort_values("Datum")
 partien = [c for c in df.columns if c not in ("Datum", "Institut")]
 
+# --- Daten ins Langformat bringen (für Altair) ---
+lang = df.melt(id_vars=["Datum", "Institut"], value_vars=partien,
+               var_name="Partei", value_name="Prozent").dropna(subset=["Prozent"])
+
+farb_skala = alt.Scale(domain=list(FARBEN.keys()), range=list(FARBEN.values()))
+
 tab_land, tab_wahlkreis = st.tabs(["Landestrend NRW", "Wahlkreis Wuppertal II"])
 
 with tab_land:
     st.subheader("Sonntagsfragen im Zeitverlauf")
-    plot = df.set_index("Datum")[partien].fillna(0)
-    st.line_chart(plot)
+    linien = alt.Chart(lang).mark_line().encode(
+        x="Datum:T",
+        y=alt.Y("Prozent:Q", title="Prozent"),
+        color=alt.Color("Partei:N", scale=farb_skala, sort=list(FARBEN.keys())),
+        tooltip=["Datum:T", "Partei", "Prozent", "Institut"],
+    ).properties(height=400)
+    punkte = alt.Chart(lang).mark_circle(size=40).encode(
+        x="Datum:T", y="Prozent:Q",
+        color=alt.Color("Partei:N", scale=farb_skala, sort=list(FARBEN.keys())),
+        tooltip=["Datum:T", "Partei", "Prozent", "Institut"],
+    )
+    st.altair_chart((linien + punkte).interactive(), use_container_width=True)
     st.dataframe(df.iloc[::-1], use_container_width=True, hide_index=True)
 
 with tab_wahlkreis:
@@ -78,10 +106,24 @@ with tab_wahlkreis:
     # Modellprognose WahlForecast.de (Stand 15.11.2026, erwartet Erststimmen)
     prognose = {"CDU": 23.3, "SPD": 21.0, "Grüne": 19.8, "AfD": 17.7}
 
-    vergl = pd.DataFrame({
-        "Ergebnis 2022": basis_2022,
-        "Modellprognose 2027": prognose,
-    })
-    st.bar_chart(vergl)
-    st.dataframe(vergl, use_container_width=True)
-    st.caption("Prognose: WahlForecast.de-Modell WFM-1.2, Monte-Carlo-Simulation.")
+    vergl_lang = pd.DataFrame(
+        [{"Partei": p, "Serie": "Ergebnis 2022", "Prozent": v} for p, v in basis_2022.items() if v is not None]
+        + [{"Partei": p, "Serie": "Modellprognose 2027", "Prozent": v} for p, v in prognose.items()]
+    )
+    vergl_lang["Partei"] = pd.Categorical(vergl_lang["Partei"], list(basis_2022.keys()), ordered=True)
+
+    balken = alt.Chart(vergl_lang).mark_bar().encode(
+        x=alt.X("Partei:N", sort=list(basis_2022.keys()), title=None),
+        xOffset=alt.XOffset("Serie:N"),
+        y=alt.Y("Prozent:Q", title="Erststimmen in %"),
+        color=alt.Color("Partei:N", scale=farb_skala, legend=None),
+        opacity=alt.Opacity("Serie:N", title=None,
+                            scale=alt.Scale(domain=["Ergebnis 2022", "Modellprognose 2027"],
+                                            range=[1.0, 0.55])),
+        tooltip=["Partei", "Serie", "Prozent"],
+    ).properties(height=400)
+    st.altair_chart(balken, use_container_width=True)
+    st.dataframe(vergl_lang.pivot(index="Partei", columns="Serie", values="Prozent"),
+                 use_container_width=True)
+    st.caption("Prognose: WahlForecast.de-Modell WFM-1.2, Monte-Carlo-Simulation. "
+               "Der helle Balken ist jeweils die Modellprognose.")
