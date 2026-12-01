@@ -1,0 +1,11 @@
+name: Umfragen aktualisieren
+on:
+  schedule:
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "Laeuft! $(date)"
